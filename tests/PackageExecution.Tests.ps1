@@ -20,8 +20,19 @@ try {
     # Real PE version resources, real hashing, and real file cleanup. Only network,
     # Authenticode's OS trust provider, and process execution are simulated.
     $payload = Join-Path $owned 'payload.dll'
-    Add-Type '[assembly:System.Reflection.AssemblyFileVersion("14.51.36247.0")] public class FixtureVersion {}' -OutputAssembly $payload
     $env:MSRI_TEST_PAYLOAD = $payload
+    $compile = Join-Path $owned 'compile.ps1'
+    [IO.File]::WriteAllText($compile, @'
+$ErrorActionPreference = 'Stop'
+Add-Type '[assembly:System.Reflection.AssemblyFileVersion("14.51.36247.0")] public class FixtureVersion {}' -OutputAssembly $env:MSRI_TEST_PAYLOAD
+'@)
+    # Core's Add-Type omits native PE resources; Windows reads those for file versions.
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $compile
+        if ($LASTEXITCODE -ne 0) { throw 'Fixture compilation failed.' }
+    } else { & $compile }
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($payload)
+    Assert-True ((@($version.FileMajorPart,$version.FileMinorPart,$version.FileBuildPart,$version.FilePrivatePart) -join '.') -eq '14.51.36247.0') 'Fixture lacks the required file version.'
     $curl = Join-Path $workspace 'curl-fixture.ps1'
     [IO.File]::WriteAllText($curl, @'
 $destination = $args[[array]::IndexOf($args, '--output') + 1]
