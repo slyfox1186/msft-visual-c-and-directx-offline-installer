@@ -17,6 +17,12 @@ function Invoke-Check([string]$Name, [scriptblock]$Action) {
     try { & $Action; Write-Host "PASS $Name" }
     catch { $script:failures++; Write-Host "FAIL ${Name}: $($_.Exception.Message)" }
 }
+function Invoke-TestScript([string]$Path, [string[]]$Arguments = @()) {
+    # Windows PowerShell turns native stderr into error records; assertions inspect it below.
+    $ErrorActionPreference = 'Continue'
+    $text = & $engine -NoProfile -File $Path @Arguments 2>&1 | Out-String
+    [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = $text }
+}
 $noNetwork = [regex]::Replace($source, '(?m)^\s*\$curl = .+$', "        throw 'Fixture curl failure'")
 $mock = @'
 function New-Item {
@@ -83,6 +89,13 @@ function Invoke-MockCurl {
 }
 '@
 try {
+    Invoke-Check 'native stderr capture preserves failure output and status' {
+        $path = Join-Path $temp 'stderr.ps1'
+        [IO.File]::WriteAllText($path, '[Console]::Error.WriteLine("Expected stderr fixture"); exit 7')
+        $result = Invoke-TestScript $path
+        Assert-True ($result.ExitCode -eq 7 -and $result.Text -match 'Expected stderr fixture') 'Native failure was lost during capture.'
+        Assert-True ($ErrorActionPreference -eq 'Stop') 'Capture changed the caller error policy.'
+    }
     Invoke-Check 'all help entry points are offline' {
         $helpDirectory = Join-Path $temp 'help'
         $null = New-Item -ItemType Directory $helpDirectory
@@ -91,8 +104,8 @@ try {
         foreach ($name in @('Start.ps1', 'Bootstrap.ps1', 'Install.ps1')) {
             $path = if ($name -eq 'Install.ps1') { "$root/$name" } else { Join-Path $helpDirectory $name }
             foreach ($help in @('-Help', '--help')) {
-                $text = & $engine -NoProfile -File $path $help 2>&1 | Out-String
-                Assert-True ($LASTEXITCODE -eq 0 -and $text -match 'Components' -and $text -match 'ReportPath') "$name $help failed: $text"
+                $result = Invoke-TestScript $path @($help)
+                Assert-True ($result.ExitCode -eq 0 -and $result.Text -match 'Components' -and $result.Text -match 'ReportPath') "$name $help failed: $($result.Text)"
             }
         }
     }
@@ -114,10 +127,13 @@ try {
         } finally { $process.Dispose() }
     }
     Invoke-Check 'Install rejects malformed selection and unknown arguments before platform or network work' {
-        foreach ($invalid in @(@('-Components', ''), @('-Components', 'DotNet,dotnet'),
-            @('-Components', 'VisualCpp', '-DotNetChannels', '8.0'), @('-Unknown', 'value'))) {
-            $text = & $engine -NoProfile -File "$root/Install.ps1" @invalid 2>&1 | Out-String
-            Assert-True ($LASTEXITCODE -eq 1 -and $text -match 'Invalid Components|Duplicate Components|Disabled DotNet|Unknown argument') "Validation did not run first: $text"
+        foreach ($invalid in @(
+            @{ Arguments = @('-Components', ''); Error = 'Invalid Components|MissingArgument' },
+            @{ Arguments = @('-Components', 'DotNet,dotnet'); Error = 'Duplicate Components' },
+            @{ Arguments = @('-Components', 'VisualCpp', '-DotNetChannels', '8.0'); Error = 'Disabled DotNet' },
+            @{ Arguments = @('-Unknown', 'value'); Error = 'Unknown argument' })) {
+            $result = Invoke-TestScript "$root/Install.ps1" $invalid.Arguments
+            Assert-True ($result.ExitCode -eq 1 -and $result.Text -match $invalid.Error) "Validation did not run first: $($result.Text)"
         }
     }
     Invoke-Check 'cleanup rejects non-GUID directories and directory links' {
@@ -138,7 +154,8 @@ try {
         $rejected = $false
         try { & $cleanup } catch { $rejected = $true }
         Assert-True ($rejected -and (Test-Path -LiteralPath $marker)) 'Bracket path bypassed cleanup ownership checks.'
-        $target = $dir
+        $target = Join-Path $temp 'unowned'
+        $marker = Join-Path $target 'keep.txt'
         $dir = Join-Path $temp ('msft-runtime-launcher-' + [guid]::NewGuid().ToString('N'))
         $kind = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'Junction' } else { 'SymbolicLink' }
         $null = New-Item -ItemType $kind -Path $dir -Target $target
@@ -146,21 +163,25 @@ try {
         try { & $cleanup } catch { $rejected = $true }
         Assert-True ($rejected -and (Test-Path -LiteralPath $marker)) 'Linked directory was removed.'
     }
-    Invoke-Check 'native forwarding preserves raw arrays, paths, false switches, and child status' {
+    Invoke-Check 'native forwarding preserves raw arrays, paths, bound switches, and child status' {
         $fixture = Join-Path $temp 'argument fixture.ps1'
         $env:MSRI_ARGUMENTS = Join-Path $temp 'arguments.json'
         [IO.File]::WriteAllText($fixture, @'
 param([string[]]$Components, $DotNetChannels, $ReportPath, [switch]$KeepDownloads, $SourceRevision)
-[IO.File]::WriteAllText($env:MSRI_ARGUMENTS, ($PSBoundParameters | ConvertTo-Json))
+$options = @{} + $PSBoundParameters
+$options.KeepDownloads = [bool]$KeepDownloads
+[IO.File]::WriteAllText($env:MSRI_ARGUMENTS, ($options | ConvertTo-Json))
 exit 2
 '@)
         & (Get-Module RuntimeInstaller) { param($path) $script:FixtureEngine = $path; function script:Get-RuntimeEngine { $script:FixtureEngine } } $engine
         $path = 'C:\space and $dollar;literal\'
-        $raw = @('-Components', @('DotNet', 'VisualCpp'), '-DotNetChannels', '8.0,10.0', '-ReportPath', $path, '-KeepDownloads:$false')
-        $code = Start-RuntimeProcess $fixture @{ SourceRevision = ('a' * 40) } -ArgumentList $raw
-        $received = [IO.File]::ReadAllText($env:MSRI_ARGUMENTS) | ConvertFrom-Json
-        Assert-True ($code -eq 2 -and ($received.Components -join ',') -eq 'DotNet,VisualCpp') 'List or exit code changed.'
-        Assert-True ($received.ReportPath -ceq $path -and -not $received.KeepDownloads.IsPresent) 'Path or explicit false switch changed.'
+        $raw = @('-Components', @('DotNet', 'VisualCpp'), '-DotNetChannels', '8.0,10.0', '-ReportPath', $path)
+        foreach ($keep in @($false, $true)) {
+            $code = Start-RuntimeProcess $fixture @{ SourceRevision = ('a' * 40); KeepDownloads = [switch]$keep } -ArgumentList $raw
+            $received = [IO.File]::ReadAllText($env:MSRI_ARGUMENTS) | ConvertFrom-Json
+            Assert-True ($code -eq 2 -and ($received.Components -join ',') -eq 'DotNet,VisualCpp') 'List or exit code changed.'
+            Assert-True ($received.ReportPath -ceq $path -and $received.KeepDownloads -eq $keep) 'Path or bound switch changed.'
+        }
         $rejected = $false
         try { $null = Start-RuntimeProcess $fixture @{} -ArgumentList @('-ReportPath', 'unsafe"argument') }
         catch { $rejected = $true }
@@ -178,10 +199,10 @@ exit 2
             $launcher = $launcher.Replace('[IO.Path]::GetTempPath()', '$env:MSRI_LAUNCHER_TEMP')
             $file = Join-Path $directory 'fixture.ps1'
             [IO.File]::WriteAllText($file, $mock + "`n& {`n" + $launcher + "`n} -Components DotNet,VisualCpp -ReportPath 'C:\report path\' -KeepDownloads`n")
-            $text = & $engine -NoProfile -File $file 2>&1 | Out-String
+            $result = Invoke-TestScript $file
             $successful = $case -in @('Success', 'LiteralTemp[01]')
             $expected = if ($successful) { 2 } else { 1 }
-            Assert-True ($LASTEXITCODE -eq $expected) "Unexpected exit for ${case}: $text"
+            Assert-True ($result.ExitCode -eq $expected) "Unexpected exit for ${case}: $($result.Text)"
             $retained = if ($case -in @('CreationFailure', 'CleanupFailure')) { 1 } else { 0 }
             Assert-True (@(Get-ChildItem -LiteralPath $directory -Directory -Filter 'msft-runtime-launcher-*').Count -eq $retained) 'Unexpected workspace ownership/cleanup result.'
             Assert-True ((Test-Path -LiteralPath $env:MSRI_CHILD) -eq ($successful -or $case -eq 'CleanupFailure')) 'Unvalidated source executed.'
