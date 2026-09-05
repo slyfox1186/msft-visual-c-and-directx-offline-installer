@@ -2,7 +2,13 @@
 
 A source-only PowerShell installer for current .NET SDKs, Visual C++ Redistributables, and the legacy DirectX End-User Runtimes.
 
-This repository contains **no bundled Microsoft EXE, MSI, CAB, DLL, or ZIP files** and stores no Microsoft installer URLs. It downloads your selected packages directly from official Microsoft HTTPS sources, verifies them before they run, installs them unattended, and removes the temporary downloads afterward by default.
+This repository contains **no bundled Microsoft EXE, MSI, CAB, DLL, or ZIP files**. It downloads selected packages from Microsoft, verifies them before execution, installs them unattended, and removes the downloads by default.
+
+.NET SDKs and Visual C++ v14 resolve current releases dynamically. Final legacy
+releases use reviewed Microsoft URLs beside their pinned hashes in
+[`config/packages.psd1`](config/packages.psd1). This avoids scraping webpages for
+files whose accepted bytes are already fixed. If Microsoft moves a legacy file,
+update its catalog URL after verifying the existing hash.
 
 ## What it installs
 
@@ -33,6 +39,7 @@ In the PowerShell menu:
 - All package groups are enabled by default.
 - To turn a package group on or off, type `1`, `2`, or `3`, then press **Enter**.
 - To choose specific .NET channels or Visual C++ release families, type `4` or `5`, then press **Enter** and follow the prompt.
+- `K` toggles download retention, `A` resets package choices, and `Q` cancels.
 - When you are ready to install, leave the `Selection` prompt blank and press **Enter**.
 
 Installation is unattended after confirmation. Microsoft progress windows may appear, but they require no clicks. The installer never restarts Windows automatically; it tells you when a manual restart is needed.
@@ -43,14 +50,19 @@ PowerShell 7 (`pwsh.exe`) is preferred automatically when it is available in `PA
 
 ## Safety checks
 
-- The launcher resolves the GitHub `main` branch to one validated commit, then downloads the required source files from that exact revision instead of using a repository archive.
-- Source and package downloads require HTTPS, approved hosts, bounded redirects, timeouts, and automatic retries.
+- The launcher resolves `heads/main` through GitHub's commits API, validates the
+  returned SHA, downloads four files from that exact commit, and parses their
+  syntax before importing them. Source redirects and linked directories are rejected.
+- Downloads require HTTPS, approved hosts, timeouts, and retries. Microsoft
+  transfers allow bounded redirects and validate the final host too.
 - The complete selected package plan is resolved before any package executable runs.
 - .NET installers must match Microsoft's published SHA-512 hashes.
 - Fixed Visual C++ and DirectX packages must match reviewed SHA-256 hashes.
 - Visual C++ and DirectX executables must have valid Microsoft digital signatures.
 - The rolling Visual C++ v14 package must also pass strict file-version checks and a reviewed minimum-version requirement.
-- Malformed metadata, unexpected architectures, changed files, ambiguous matches, and unapproved hosts are rejected before execution.
+- Malformed selected metadata, unexpected architectures, changed files, ambiguous
+  SDK records, and unapproved hosts are rejected before execution.
+- Rejected downloads are deleted even when `-KeepDownloads` is enabled.
 - Temporary files use guarded, uniquely named workspaces whose paths are validated before cleanup.
 
 You can review [Start.ps1](Start.ps1) and [Install.ps1](Install.ps1) before running the quick-start command. [Bootstrap.ps1](Bootstrap.ps1) is retained only for compatibility with older published commands.
@@ -96,6 +108,8 @@ Windows PowerShell 5.1 fallback:
 ## Architecture selection
 
 Architecture is detected automatically and cannot be overridden.
+Windows' CIM processor information supplies the native architecture and OS address
+width, including when PowerShell itself runs under emulation.
 
 | Windows | .NET SDK | Visual C++ | DirectX |
 |---|---|---|---|
@@ -134,6 +148,7 @@ pwsh -NoProfile -File tests/ConsoleUI.Tests.ps1
 pwsh -NoProfile -File tests/Launcher.Tests.ps1
 pwsh -NoProfile -File tests/PackageExecution.Tests.ps1
 pwsh -NoProfile -File tests/RuntimeInstaller.Tests.ps1
+pwsh -NoProfile -File tests/Size.Tests.ps1
 pwsh -NoProfile -File ./Install.ps1 -Help
 pwsh -NoProfile -Command 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1'
 ```
@@ -149,10 +164,10 @@ then installs the full package selection on a disposable Windows runner for
 pushes. Linux checks alone do not prove native Windows behavior. Interactive UAC
 and console keyboard/display behavior still require a Windows desktop smoke test.
 
-The implementation keeps one console text wrapper, shared process argument
-handling, and a single package installation loop. Package discovery and trust
-checks remain in `src/RuntimeInstaller.psm1`; Microsoft installer payloads are
-never committed.
+The size regression requires each of `Install.ps1`, `Start.ps1`,
+`src/RuntimeInstaller.psm1`, and `src/ConsoleUI.psm1` to remain at least 80% smaller
+in both lines and bytes than revision `dc2190d`. The implementation uses one
+console wrapper, one downloader, one package record, and one installation loop.
 
 ## Feedback and problems
 

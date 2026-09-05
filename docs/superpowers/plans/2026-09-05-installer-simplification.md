@@ -1,32 +1,29 @@
 # Installer simplification
 
-Reduce maintained code substantially while preserving the documented package
-coverage, public options, automatic architecture, unattended execution, exit codes,
-reports, cleanup, and trust boundaries. Baseline: 5,515 lines / six runtime files.
+The requested minimum is an 80% reduction in each of four source files. Measure
+both physical lines and UTF-8 bytes against dc2190d, the earlier insufficient
+refactor. Enforce these ceilings in tests/Size.Tests.ps1:
 
-The selected approach consolidates repeated implementation. A package-manager
-rewrite would introduce a different dependency and package-source model; removing
-selection or verification would reduce functionality. Neither is required here.
+| File | Lines | Bytes |
+|---|---:|---:|
+| Install.ps1 | 57 | 2,880 |
+| Start.ps1 | 35 | 2,086 |
+| src/RuntimeInstaller.psm1 | 356 | 14,429 |
+| src/ConsoleUI.psm1 | 122 | 6,933 |
 
-1. Capture baseline help and static analysis. Add dependency-free regression checks
-   for selection, metadata rejection, downloads, verification, restart handling,
-   workspace deletion, launcher forwarding, and report privacy.
-2. Replace console layout wrappers with one wrapping primitive and concise,
-   data-driven screens. Preserve the menu and completion/report workflow. Have a
-   UI implementer handle this isolated module, then review its contracts and code.
-3. Make Bootstrap a forwarding shim. Keep Start's immutable four-file manifest,
-   exact GitHub URL checks, syntax validation, and guarded cleanup. Share native
-   process argument handling with the installer after source validation.
-4. Consolidate common download/verify/install loops and option handling in
-   RuntimeInstaller. Keep package discovery rules and cryptographic requirements.
-   Simplify orchestration and report construction in Install.
-5. Run regression checks, all-file parser validation, offline help for all entry
-   points, configured PSScriptAnalyzer, and live metadata resolution. Inspect actual
-   terminal output. Native Windows verification must be reported separately.
-6. Review the complete diff, update documentation, measure lines/bytes/functions,
-   commit intended changes, fetch/rebase, push without force, and verify upstream
-   equality and repository workflow/deployment state.
+Replace redundant package schemas, repeated state tracking, layout wrappers,
+process forwarding, and download/installation plumbing with a small implementation.
+Keep code readable; do not minify it, encode it, or move the bulk into other files.
+Normalize the static catalog around release families and architecture-specific
+hashes. Keep selection, supported .NET discovery, fixed legacy releases, automatic
+architecture, reports, and guarded cleanup. Preserve HTTPS/host boundaries,
+commit-pinned sources, hashes, Microsoft signatures, and the v14 version floor.
 
-Keep code readable: four-space indentation, explicit validation, no minification,
-no payloads, and Windows PowerShell 5.1 compatibility. Fix any demonstrated defect
-in the affected path and add a focused regression for it.
+Use separate UI/launcher and planner implementers with bounded file ownership;
+review their integration in the main session. Tests must exercise production
+logic with substitutions only at network, process, and OS boundaries. Run all
+regressions, offline help, parser validation, configured analysis, and live metadata
+resolution. Inspect console/report output. Push a descriptive commit without force,
+verify upstream equality, then monitor Windows 5.1/7 checks and actual installation
+on the disposable Windows runner. Desktop UAC and keyboard interaction remain a
+separate verification gap unless actually exercised on Windows.
