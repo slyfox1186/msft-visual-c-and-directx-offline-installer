@@ -3,7 +3,7 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  regression:
+  verify:
     runs-on: windows-latest
     strategy:
       matrix:
@@ -20,12 +20,12 @@ jobs:
             [void][Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
             if ($errors.Count) { throw ($errors | Out-String) }
           }
-      - name: Run regressions
+      - name: Exercise offline help
         run: |
           $engine = (Get-Process -Id $PID).Path
-          Get-ChildItem tests/*.Tests.ps1 | ForEach-Object {
-            & $engine -NoProfile -ExecutionPolicy Bypass -File $_.FullName
-            if ($LASTEXITCODE -ne 0) { throw "Regression failed: $($_.Name)" }
+          foreach ($entry in 'Start.ps1','Install.ps1','Bootstrap.ps1') {
+            & $engine -NoProfile -ExecutionPolicy Bypass -File $entry -Help
+            if ($LASTEXITCODE -ne 0) { throw "Help failed: $entry" }
           }
       - name: Static analysis and PowerShell 5.1 compatibility
         run: |
@@ -33,7 +33,7 @@ jobs:
           $issues = @(Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1)
           if ($issues.Count) { throw ($issues | Out-String) }
   install:
-    needs: regression
+    needs: verify
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 30

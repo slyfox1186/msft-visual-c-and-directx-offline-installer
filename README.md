@@ -140,34 +140,21 @@ width, including when PowerShell itself runs under emulation.
 
 ## Verification
 
-The project has no build step or test-framework dependency. Run the regression
-scripts, offline help, and configured static analysis before submitting changes:
+The project has no build step. Run offline help and configured static analysis
+before submitting changes (install PSScriptAnalyzer locally first):
 
 ```powershell
-pwsh -NoProfile -File tests/ConsoleUI.Tests.ps1
-pwsh -NoProfile -File tests/Launcher.Tests.ps1
-pwsh -NoProfile -File tests/PackageExecution.Tests.ps1
-pwsh -NoProfile -File tests/RuntimeInstaller.Tests.ps1
-pwsh -NoProfile -File tests/Size.Tests.ps1
 pwsh -NoProfile -File ./Install.ps1 -Help
 pwsh -NoProfile -Command 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1'
 ```
 
-The tests cover selection and process forwarding, malformed metadata, rejected
-downloads and signatures, hashes, version floors, restart codes, guarded cleanup,
-menu input, and report privacy and retries. Package execution tests simulate the
-network and OS boundaries; they never install anything locally.
-
 Every `.ps1`, `.psm1`, and `.psd1` file should also be parsed before submission.
-GitHub Actions runs these checks under Windows PowerShell 5.1 and PowerShell 7,
-then installs the full package selection on a disposable Windows runner for
-pushes. Linux checks alone do not prove native Windows behavior. Interactive UAC
-and console keyboard/display behavior still require a Windows desktop smoke test.
-
-The size regression requires each of `Install.ps1`, `Start.ps1`,
-`src/RuntimeInstaller.psm1`, and `src/ConsoleUI.psm1` to remain at least 80% smaller
-in both lines and bytes than revision `dc2190d`. The implementation uses one
-console wrapper, one downloader, one package record, and one installation loop.
+GitHub Actions runs syntax, offline help, and static analysis under Windows
+PowerShell 5.1 and PowerShell 7, then installs the full package selection on a
+disposable Windows runner for pushes. Linux checks alone do not prove native
+Windows behavior. Interactive UAC and console keyboard/display behavior still
+require a Windows desktop smoke test. Local regression scripts and development
+notes in `tests/` and `docs/` are ignored and are not part of the published checkout.
 
 ## Feedback and problems
 

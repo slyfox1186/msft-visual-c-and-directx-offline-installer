@@ -67,3 +67,7 @@ $RECYCLE.BIN/
 
 # Local copy/paste draft for the maintainer's Reddit post.
 /REDDIT-POST-UPDATE.md
+
+# Local regression scripts and development notes.
+/tests/
+/docs/

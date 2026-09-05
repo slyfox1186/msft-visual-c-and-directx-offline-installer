@@ -5,17 +5,13 @@ $script:families = '2005','2008','2010','2012','2013','v14'
 $script:sdk = '\A\d{1,3}\.\d{1,2}\.\d{3}\z'
 $script:channel = '\A\d{1,3}\.\d{1,2}\z'
 $script:v14 = '\A14\.[1-9]\d{0,2}\.\d{1,5}\.\d{1,5}\z'
-function Assert-Valid {
-    param([bool]$Condition, [string]$Message)
+function Assert-Valid([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
-function Select-One {
-    param([object[]]$Items)
-    Assert-Valid ($Items.Count -eq 1) 'Expected exactly one matching metadata record.'
+function Select-One([ValidateCount(1,1)][object[]]$Items) {
     $Items[0]
 }
-function Resolve-RuntimeOption {
-    param([hashtable]$Options)
+function Resolve-RuntimeOption([hashtable]$Options) {
     $result = $Options.Clone()
     $groups = 'DotNet','VisualCpp','DirectX'
     $rules = @{ Components = $groups -join '|'; ExcludeComponents = $groups -join '|'; VisualCppVersions = $script:families -join '|'; DotNetChannels = '\d{1,3}\.\d{1,2}' }
@@ -24,9 +20,8 @@ function Resolve-RuntimeOption {
         $tokens = @($value.Split(',').Trim())
         if ($key -eq 'ExcludeComponents' -and -not $value) { $tokens = @() }
         if ($key -eq 'DotNetChannels') { $tokens = @($tokens -replace '\A(\d{1,3})\z', '$1.0') }
-        Assert-Valid (@($tokens | Group-Object).Count -eq $tokens.Count) "Duplicate $key."
         $pattern = '\A(?:All|(?:{0})(?:,(?:{0}))*)\z' -f $rules[$key]
-        Assert-Valid (($tokens -join ',') -match $pattern -or ($key -eq 'ExcludeComponents' -and -not $value)) "Invalid $key."
+        Assert-Valid (@($tokens | Group-Object).Count -eq $tokens.Count -and (($tokens -join ',') -match $pattern -or ($key -eq 'ExcludeComponents' -and -not $value))) "Invalid $key."
         $result[$key] = $tokens
     }
     if ($result.Components -contains 'All') { $result.Components = $groups }
@@ -39,7 +34,7 @@ function Resolve-RuntimeOption {
     $result
 }
 function Get-RuntimeEngine {
-    (Get-Command pwsh.exe,"$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -CommandType Application -ErrorAction Ignore | Select-Object -First 1).Source
+    @(Get-Command pwsh.exe,"$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -CommandType Application -ErrorAction Ignore)[0].Source
 }
 function Start-RuntimeProcess {
     [CmdletBinding(SupportsShouldProcess = $true)]
@@ -58,12 +53,10 @@ function Start-RuntimeProcess {
     $start = @{ FilePath = Get-RuntimeEngine; ArgumentList = $argv; Wait = $true; PassThru = $true }
     if ($Elevated) { $start.Verb = 'RunAs' }
     if ($Elevated -or $NewWindow) { $start.WindowStyle = 'Maximized' } else { $start.NoNewWindow = $true }
-    if ($PSCmdlet.ShouldProcess($Path, 'Start installer')) {
-        $code = (Start-Process @start).ExitCode
-        Assert-Valid ($code -in @(0,1,2,3010)) 'Unexpected child exit.'
-        return $code
-    }
-    0
+    if (-not $PSCmdlet.ShouldProcess($Path, 'Start installer')) { return 0 }
+    $code = (Start-Process @start).ExitCode
+    Assert-Valid ($code -in @(0,1,2,3010)) 'Unexpected child exit.'
+    $code
 }
 function Get-Architecture {
     # WMI reports OS address width and native CPU even under process emulation.
@@ -72,33 +65,28 @@ function Get-Architecture {
     Assert-Valid ([bool]$arch) 'Unsupported architecture.'
     $arch
 }
-function Assert-Uri {
-    param([string]$Uri)
+function Assert-Uri([string]$Uri) {
     $hosts = 'aka\.ms|(builds\.dotnet|download|download\.visualstudio)\.microsoft\.com'
     Assert-Valid ($Uri -match "\Ahttps://(?:$hosts)(?::443)?/[^\x00-\x20\\]*\z") 'Untrusted URI.'
     [uri]$Uri
 }
-function Get-RemoteFile {
-    param([string]$Uri, [string]$Dir, [string]$Name = '')
-    $metadata = -not $Name
-    if ($metadata) { $Name = [guid]::NewGuid().ToString('N') + '.txt' }
-    $path = Join-Path $Dir $Name
+function Get-RemoteFile([string]$Uri, [string]$Dir, [string]$Name = '') {
+    $path = Join-Path $Dir $(if ($Name) { $Name } else { [guid]::NewGuid().ToString('N') + '.txt' })
     Assert-Valid (-not (Test-Path -LiteralPath $path)) 'Download already exists.'
     try {
         $null = Assert-Uri $Uri
-        $curl = (Get-Command "$env:SystemRoot\System32\curl.exe",curl.exe,curl -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        $curl = @(Get-Command "$env:SystemRoot\System32\curl.exe",curl.exe,curl -CommandType Application -ErrorAction Ignore)[0].Source
         $effective = (& $curl --fail --location --max-redirs 10 --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 4 --retry-delay 2 --retry-connrefused --connect-timeout 30 --max-time 1800 --silent --show-error --output $path --write-out '%{url_effective}' --url $Uri | Out-String).Trim()
         Assert-Valid ($LASTEXITCODE -eq 0) "curl exit $LASTEXITCODE."
         $null = Assert-Uri $effective
         $file = Get-Item -LiteralPath $path -Force
         Assert-Valid (-not $file.PSIsContainer -and $file.Length -gt 0 -and -not ($file.Attributes -band 'ReparsePoint')) 'Invalid download.'
-        if (-not $metadata) { return $path }
+        if ($Name) { return $path }
         Assert-Valid ($file.Length -le 5MB) 'Metadata too large.'
-        [IO.File]::ReadAllText($path, (New-Object Text.UTF8Encoding($false, $true)))
+        [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false, $true))
     } catch { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue; throw }
 }
-function ConvertTo-Package {
-    param($Kind, $Name, $Uri, [string]$Hash, $Arguments, [string]$Minimum = '')
+function ConvertTo-Package($Kind, $Name, $Uri, [string]$Hash, $Arguments, [string]$Minimum = '') {
     $null = Assert-Uri $Uri
     Assert-Valid (@($Arguments).Count -gt 0 -and -not @($Arguments | Where-Object { $_ -isnot [string] -or -not $_.Trim() }).Count) 'Invalid arguments.'
     $pattern = if ($Kind -eq 'DotNet') { '\A[a-f0-9]{128}\z' } else { '\A[a-f0-9]{64}\z' }
@@ -106,8 +94,7 @@ function ConvertTo-Package {
     else { Assert-Valid ($Hash -match $pattern) 'Invalid package hash.' }
     $PSBoundParameters
 }
-function Get-SdkPlan {
-    param($Options, $Dir, $Arch)
+function Get-SdkPlan($Options, $Dir, $Arch) {
     $base = 'https://builds.dotnet.microsoft.com/dotnet'
     $index = Get-RemoteFile "$base/release-metadata/releases-index.json" $Dir | ConvertFrom-Json
     $channels = @($index.'releases-index' | Where-Object {
@@ -115,7 +102,7 @@ function Get-SdkPlan {
         $_.'channel-version' -match $script:channel -and $_.'eol-date' -and
         [datetime]::ParseExact($_.'eol-date', 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) -ge [datetime]::UtcNow.Date
     })
-    Assert-Valid (@($channels | Group-Object channel-version).Count -eq $channels.Count) 'Duplicate channels.'
+    Assert-Valid ($channels.Count -gt 0 -and @($channels | Group-Object channel-version).Count -eq $channels.Count) 'Missing or duplicate channels.'
     foreach ($wanted in $Options.DotNetChannels) { Assert-Valid ($wanted -eq 'All' -or $wanted -in $channels.'channel-version') 'Unsupported channel.' }
     foreach ($release in $channels) {
         $number = $release.'channel-version'
@@ -125,7 +112,7 @@ function Get-SdkPlan {
         try { $latest = (-split (Get-RemoteFile "$base/Sdk/$number/latest.version" $Dir))[-1] }
         catch { $latest = '' }
         $fallback = [string]$data.'latest-sdk'
-        foreach ($version in @($latest, $fallback) | Select-Object -Unique) {
+        foreach ($version in @($latest, $fallback)) {
             try {
                 Assert-Valid ($version -match $script:sdk -and $version.StartsWith("$number.")) 'Invalid SDK/channel.'
                 $sdk = Select-One @($data.releases.sdks | Where-Object version -eq $version)
@@ -144,39 +131,27 @@ function Get-SdkPlan {
 function Get-RuntimePlan {
     param([hashtable]$Options, [string]$Dir, [ValidateSet('x86','x64','arm64')][string]$Arch, [hashtable]$Catalog)
     $Options = Resolve-RuntimeOption $Options
-    $plan = @()
-    if ('DotNet' -in $Options.Components) { $plan += Get-SdkPlan $Options $Dir $Arch }
+    if ('DotNet' -in $Options.Components) { Get-SdkPlan $Options $Dir $Arch }
     if ('VisualCpp' -in $Options.Components) {
         $versions = if ('All' -in $Options.VisualCppVersions) { $script:families } else { $Options.VisualCppVersions }
-        $arches = if ($Arch -eq 'x86') { @('x86') } else { @('x86','x64') }
         foreach ($version in $versions) {
             $entry = $Catalog.VisualCpp[$version]
             Assert-Valid (($version -eq 'v14') -eq [bool]$entry['MinimumVersion']) 'Invalid version floor.'
-            foreach ($cpu in $arches) {
-                $uri = switch ($version) {
-                    'v14' { "https://aka.ms/vc14/vc_redist.$cpu.exe" }
-                    '2013' { "https://aka.ms/highdpimfc2013${cpu}enu" }
-                    default { $entry.Uri[$cpu] }
-                }
+            foreach ($cpu in 'x86','x64' | Where-Object { $_ -eq 'x86' -or $Arch -ne 'x86' }) {
                 $hash = if ($version -eq 'v14') { $entry['Sha256'] } else { $entry.Sha256[$cpu] }
-                $plan += ConvertTo-Package VisualCpp "VisualCpp-$version-$cpu.exe" $uri $hash $entry.Arguments $entry['MinimumVersion']
+                ConvertTo-Package VisualCpp "VisualCpp-$version-$cpu.exe" ([string]$entry.Uri -f $cpu) $hash $entry.Arguments $entry['MinimumVersion']
             }
         }
     }
     if ('DirectX' -in $Options.Components) {
-        $plan += ConvertTo-Package DirectX 'directx_Jun2010_redist.exe' $Catalog.DirectX.Uri $Catalog.DirectX.Sha256 @('/silent')
+        ConvertTo-Package DirectX 'directx_Jun2010_redist.exe' $Catalog.DirectX.Uri $Catalog.DirectX.Sha256 @('/silent')
     }
-    foreach ($group in $Options.Components) { Assert-Valid (@($plan | Where-Object Kind -eq $group).Count -gt 0) 'Empty plan.' }
-    $plan
 }
-function Assert-Signature {
-    param($Path)
+function Assert-Signature($Path) {
     $signer = Get-AuthenticodeSignature -LiteralPath $Path
     Assert-Valid ($signer.Status -eq 'Valid' -and $signer.SignerCertificate -and $signer.SignerCertificate.Subject -match '(?:\A|,\s*)O=Microsoft Corporation(?:,|\z)') 'Invalid Microsoft signature.'
 }
-function Invoke-Package {
-    param($Package, $Dir)
-    $p = $Package
+function Invoke-Package($p, $Dir) {
     Write-InstallerStatus Download $p.Name
     $path = Get-RemoteFile $p.Uri $Dir $p.Name
     try {
@@ -213,8 +188,7 @@ function Remove-RuntimeWorkspace {
     Assert-Valid (-not ((Get-Item -LiteralPath $full -Force).Attributes -band 'ReparsePoint')) 'Reparse-point workspace.'
     if ($PSCmdlet.ShouldProcess($full, 'Remove workspace')) { Remove-Item -LiteralPath $full -Recurse -Force }
 }
-function Invoke-RuntimePlan {
-    param($Options)
+function Invoke-RuntimePlan($Options) {
     $run = @{ ExitCode = 1; Completed = 0; Planned = 0; RestartRequired = $false; Cleanup = 'Not created'; Failure = ''; Started = [datetime]::Now; SourceRevision = $Options['SourceRevision'] }
     $dir = $null
     try {
@@ -232,11 +206,8 @@ function Invoke-RuntimePlan {
     } catch { $run.Failure = $_.Exception.Message }
     finally {
         if ($dir) {
-            $run.Cleanup = "Retained: $dir"
-            if (-not $Options['KeepDownloads']) {
-                try { Remove-RuntimeWorkspace $dir; $run.Cleanup = 'Removed' }
-                catch { $run.ExitCode = 1; $run.Cleanup = 'Failed'; $run.Failure += " Cleanup: $($_.Exception.Message)" }
-            }
+            try { $run.Cleanup = if ($Options['KeepDownloads']) { "Retained: $dir" } else { Remove-RuntimeWorkspace $dir; 'Removed' } }
+            catch { $run.ExitCode = 1; $run.Cleanup = 'Failed'; $run.Failure += " Cleanup: $($_.Exception.Message)" }
         }
     }
     $run

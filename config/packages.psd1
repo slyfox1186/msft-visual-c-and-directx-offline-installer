@@ -1,10 +1,7 @@
 @{
     VisualCpp = @{
         '2005' = @{
-            Uri = @{
-                x86 = 'https://download.microsoft.com/download/8/b/4/8b42259f-5d70-43f4-ac2e-4b208fd8d66a/vcredist_x86.EXE'
-                x64 = 'https://download.microsoft.com/download/8/b/4/8b42259f-5d70-43f4-ac2e-4b208fd8d66a/vcredist_x64.EXE'
-            }
+            Uri = 'https://download.microsoft.com/download/8/b/4/8b42259f-5d70-43f4-ac2e-4b208fd8d66a/vcredist_{0}.EXE'
             Arguments = @('/q', '/r:n')
             Sha256 = @{
                 x86 = '8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd'
@@ -12,10 +9,7 @@
             }
         }
         '2008' = @{
-            Uri = @{
-                x86 = 'https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x86.exe'
-                x64 = 'https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x64.exe'
-            }
+            Uri = 'https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_{0}.exe'
             Arguments = @('/q', '/r:n')
             Sha256 = @{
                 x86 = '8742bcbf24ef328a72d2a27b693cc7071e38d3bb4b9b44dec42aa3d2c8d61d92'
@@ -23,10 +17,7 @@
             }
         }
         '2010' = @{
-            Uri = @{
-                x86 = 'https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe'
-                x64 = 'https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x64.exe'
-            }
+            Uri = 'https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_{0}.exe'
             Arguments = @('/passive', '/norestart')
             Sha256 = @{
                 x86 = '99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8'
@@ -34,10 +25,7 @@
             }
         }
         '2012' = @{
-            Uri = @{
-                x86 = 'https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x86.exe'
-                x64 = 'https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe'
-            }
+            Uri = 'https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_{0}.exe'
             Arguments = @('/install', '/passive', '/norestart')
             Sha256 = @{
                 x86 = 'b924ad8062eaf4e70437c8be50fa612162795ff0839479546ce907ffa8d6e386'
@@ -45,6 +33,7 @@
             }
         }
         '2013' = @{
+            Uri = 'https://aka.ms/highdpimfc2013{0}enu'
             Arguments = @('/install', '/passive', '/norestart')
             Sha256 = @{
                 x86 = '53b605d1100ab0a88b867447bbf9274b5938125024ba01f5105a9e178a3dcdbd'
@@ -52,6 +41,7 @@
             }
         }
         v14 = @{
+            Uri = 'https://aka.ms/vc14/vc_redist.{0}.exe'
             Arguments = @('/install', '/passive', '/norestart')
             MinimumVersion = '14.51.36247.0'
         }
